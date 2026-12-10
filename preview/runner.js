@@ -1,307 +1,341 @@
-// preview/runner.js
-// Installs Django in the browser (Pyodide), prepares the project and renders pages.
-// Public entry: runDjangoPreview(). Keep the function names and element ids stable.
+/*
+ * CodeAIBC preview runner
+ * Boots Pyodide, installs the Django dependencies from requirements.txt,
+ * loads the Python bootstrap, then renders the website pages in the preview frame.
+ * Every fetch path is relative so the site works when published in a sub-folder.
+ */
 
-const PYODIDE_URL = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
-const MICROPIP_NAME = "micropip";
-const REQUIREMENTS_PATH = "requirements.txt";
-const FETCH_TIMEOUT_MS = 20000;
-const INSTALL_TIMEOUT_MS = 90000;
+const PYODIDE_VERSION = "0.26.4";
+const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+const PROJECT_DIR = "/home/pyodide/project";
+const BOOTSTRAP_PATH = `${PROJECT_DIR}/preview/pyodide_bootstrap.py`;
+const REQUIREMENTS_URL = "./requirements.txt";
+const FETCH_TIMEOUT_MS = 15000;
+const INSTALL_TIMEOUT_MS = 60000;
 const MAX_ATTEMPTS = 2;
 
-// Packages that cannot run inside WebAssembly. They are skipped, not fatal.
-const SKIP_IN_PREVIEW = new Set(["psycopg2", "psycopg2-binary", "mysqlclient", "pillow", "stripe", "boto3"]);
+/* Packages that cannot run in WebAssembly; skipped with a note. */
+const SKIP_IN_PREVIEW = new Set(["psycopg2", "psycopg2-binary", "mysqlclient", "pillow", "stripe", "gunicorn"]);
 
-// Pages rendered by the preview (path -> label).
-const PAGE_LIST = {
-  "/": "Home",
-  "/features/": "Features",
-  "/pricing/": "Pricing",
-  "/services/": "Services",
-  "/about/": "About",
-  "/contact/": "Contact",
-  "/accounts/login/": "Login",
-};
+/* Project files copied into the Pyodide filesystem, relative to index.html. */
+const PROJECT_FILES = [
+  "manage.py",
+  "config/__init__.py",
+  "config/settings.py",
+  "config/urls.py",
+  "config/wsgi.py",
+  "accounts/__init__.py",
+  "accounts/admin.py",
+  "accounts/apps.py",
+  "accounts/forms.py",
+  "accounts/models.py",
+  "accounts/permissions.py",
+  "accounts/security.py",
+  "accounts/urls.py",
+  "accounts/views.py",
+  "accounts/migrations/__init__.py",
+  "tenants/__init__.py",
+  "tenants/admin.py",
+  "tenants/apps.py",
+  "tenants/context_processors.py",
+  "tenants/gateways.py",
+  "tenants/middleware.py",
+  "tenants/models.py",
+  "tenants/scoping.py",
+  "tenants/services.py",
+  "tenants/uploads.py",
+  "tenants/urls.py",
+  "tenants/views.py",
+  "tenants/migrations/__init__.py",
+  "website/__init__.py",
+  "website/apps.py",
+  "website/models.py",
+  "website/sitemaps.py",
+  "website/urls.py",
+  "website/views.py",
+  "gym/__init__.py",
+  "gym/apps.py",
+  "gym/urls.py",
+  "superadmin/__init__.py",
+  "superadmin/apps.py",
+  "superadmin/urls.py",
+  "preview/__init__.py",
+  "preview/preview_settings.py",
+  "preview/pyodide_bootstrap.py",
+  "templates/base.html",
+  "templates/accounts/login.html",
+  "templates/tenants/billing.html",
+  "templates/website/home.html",
+  "templates/website/features.html",
+  "templates/website/pricing.html",
+  "templates/website/services.html",
+  "templates/website/about.html",
+  "templates/website/contact.html",
+];
 
-const el = {
-  status: () => document.getElementById("preview-status"),
-  statusText: () => document.getElementById("preview-status-text"),
-  progress: () => document.getElementById("preview-progress"),
-  error: () => document.getElementById("preview-error"),
-  errorMessage: () => document.getElementById("preview-error-message"),
-  errorStep: () => document.getElementById("preview-error-step"),
-  errorDetails: () => document.getElementById("preview-error-details"),
-  retry: () => document.getElementById("preview-retry"),
-  frame: () => document.getElementById("preview"),
+/* Pages rendered in the preview. Each entry is [label, path]. */
+const PAGE_LIST = [
+  ["home", "/"],
+  ["features", "/features/"],
+  ["pricing", "/pricing/"],
+  ["services", "/services/"],
+  ["about", "/about/"],
+  ["contact", "/contact/"],
+  ["login", "/login/"],
+];
+
+/* ---------- DOM helpers ---------- */
+
+const $ = (id) => document.getElementById(id);
+
+const ui = {
+  status: () => $("preview-status"),
+  statusText: () => $("preview-status-text"),
+  progress: () => $("preview-progress"),
+  error: () => $("preview-error"),
+  errorMessage: () => $("preview-error-message"),
+  errorStep: () => $("preview-error-step"),
+  errorDetails: () => $("preview-error-details"),
+  retry: () => $("preview-retry"),
+  frame: () => $("preview"),
 };
 
 let pyodideInstance = null;
+let lastStep = "";
 
-/** Updates the loader text and progress bar. */
+/* ---------- UI state ---------- */
+
 function setStatus(text, percent) {
-  const statusText = el.statusText();
-  if (statusText) statusText.textContent = text;
-  const progress = el.progress();
-  if (progress && typeof percent === "number") {
-    progress.value = Math.max(0, Math.min(100, percent));
-  }
-  const status = el.status();
+  const status = ui.status();
+  const label = ui.statusText();
+  const bar = ui.progress();
+  if (label) label.textContent = text;
+  if (bar && typeof percent === "number") bar.value = percent;
   if (status) status.hidden = false;
 }
 
-/** Shows the error panel with a plain-language message and the failing step. */
-function showError(step, message, technical) {
-  const status = el.status();
+function showError(step, message, details) {
+  const status = ui.status();
+  const panel = ui.error();
   if (status) status.hidden = true;
-  const frame = el.frame();
-  if (frame) frame.hidden = true;
-
-  const errorBox = el.error();
-  if (errorBox) errorBox.hidden = false;
-  const msg = el.errorMessage();
-  if (msg) msg.textContent = message;
-  const stepEl = el.errorStep();
-  if (stepEl) stepEl.textContent = step;
-  const details = el.errorDetails();
-  if (details) details.textContent = technical || "No additional details.";
+  if (ui.errorStep()) ui.errorStep().textContent = step;
+  if (ui.errorMessage()) ui.errorMessage().textContent = message;
+  if (ui.errorDetails()) ui.errorDetails().textContent = details || "No further details.";
+  if (panel) panel.hidden = false;
+  if (ui.frame()) ui.frame().hidden = true;
+  console.error(`[preview] failed at step "${step}": ${message}`, details || "");
 }
 
-/** Shows the rendered page in the iframe with a fade-in. */
 function showFrame(html) {
-  const status = el.status();
+  const status = ui.status();
+  const panel = ui.error();
+  const frame = ui.frame();
   if (status) status.hidden = true;
-  const errorBox = el.error();
-  if (errorBox) errorBox.hidden = true;
-
-  const frame = el.frame();
-  if (!frame) return;
-  frame.hidden = false;
-  frame.classList.remove("is-visible");
-  frame.srcdoc = html;
-  // Trigger the CSS transition after the frame has been updated.
-  requestAnimationFrame(() => frame.classList.add("is-visible"));
-}
-
-/**
- * Fetches a project file relative to the current page.
- * Relative URLs keep working when the site is published in a sub-folder.
- */
-async function fetchText(relativePath) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const response = await fetch(relativePath, { signal: controller.signal, cache: "no-store" });
-    if (!response.ok) {
-      throw new Error(`Could not load "${relativePath}" (HTTP ${response.status}).`);
-    }
-    return await response.text();
-  } catch (err) {
-    if (err.name === "AbortError") {
-      throw new Error(`Timed out loading "${relativePath}".`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
+  if (panel) panel.hidden = true;
+  if (frame) {
+    frame.hidden = false;
+    frame.classList.add("is-visible");
+    frame.srcdoc = html;
   }
 }
 
-/** Rejects a promise after `ms` milliseconds. */
+/* ---------- Network helpers ---------- */
+
+async function fetchText(url) {
+  let response;
+  try {
+    response = await withTimeout(fetch(url, { cache: "no-store" }), FETCH_TIMEOUT_MS, `fetch ${url}`);
+  } catch (err) {
+    console.error(`[preview] fetch failed: ${url}`, err);
+    throw new Error(`Network error while fetching ${url}: ${err.message}`);
+  }
+  if (!response.ok) {
+    console.error(`[preview] fetch ${url} returned HTTP ${response.status} ${response.statusText}`);
+    throw new Error(`${url} returned HTTP ${response.status} ${response.statusText}`.trim());
+  }
+  return response.text();
+}
+
 function withTimeout(promise, ms, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms / 1000}s.`)), ms);
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms);
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-/** Loads the Pyodide runtime lazily (only when the preview is opened). */
+/* ---------- Pyodide and packages ---------- */
+
 async function loadRuntime() {
   if (pyodideInstance) return pyodideInstance;
   if (typeof loadPyodide !== "function") {
-    await new Promise((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = PYODIDE_URL;
-      script.async = true;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error("Could not download the Python runtime (Pyodide)."));
-      document.head.appendChild(script);
-    });
+    throw new Error("Pyodide script did not load. Check your network connection.");
   }
-  pyodideInstance = await loadPyodide();
+  pyodideInstance = await withTimeout(loadPyodide({ indexURL: PYODIDE_URL }), INSTALL_TIMEOUT_MS, "Pyodide load");
   return pyodideInstance;
 }
 
-/**
- * Parses requirements.txt into a clean, validated package list.
- * Ignores comments, blank lines and options; strips version pins for micropip.
- */
 function parseRequirements(text) {
-  const packages = [];
-  const seen = new Set();
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.split("#")[0].trim();
-    if (!line || line.startsWith("-")) continue;
-    const match = line.match(/^([A-Za-z0-9_.\-]+)\s*(==\s*([A-Za-z0-9_.+\-]+))?/);
-    if (!match) {
-      throw new Error(`Unrecognised line in requirements.txt: "${line}".`);
-    }
-    const name = match[1].toLowerCase();
-    if (seen.has(name)) continue;
-    seen.add(name);
-    packages.push({
-      name,
-      spec: match[3] ? `${name}==${match[3]}` : name,
-      skipped: SKIP_IN_PREVIEW.has(name),
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*/, "").trim())
+    .filter((line) => line.length > 0 && !line.startsWith("-"))
+    .map((line) => {
+      const name = line.split(/[=<>~!\[; ]/)[0].trim();
+      return { spec: line, name: name.toLowerCase() };
     });
-  }
-  return packages;
 }
 
-/** Installs one package with retries and a timeout. */
-async function installOne(py, pkg) {
+async function installOne(py, pkg, index, total) {
   let lastError;
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
-      await withTimeout(
-        py.runPythonAsync(`
-import micropip
-await micropip.install(${JSON.stringify(pkg.spec)})
-`),
-        INSTALL_TIMEOUT_MS,
-        `Installing ${pkg.name}`
-      );
+      setStatus(`Installing ${pkg.name} (${index}/${total}), attempt ${attempt}…`, (index / total) * 60 + 10);
+      await withTimeout(py.loadPackage("micropip"), INSTALL_TIMEOUT_MS, "micropip load");
+      const micropip = py.pyimport("micropip");
+      await withTimeout(micropip.install(pkg.spec), INSTALL_TIMEOUT_MS, `install ${pkg.name}`);
       return;
     } catch (err) {
       lastError = err;
+      console.warn(`[preview] install ${pkg.spec} attempt ${attempt} failed`, err);
     }
   }
-  throw lastError;
+  throw new Error(`Package "${pkg.name}" could not be installed: ${lastError ? lastError.message : "unknown error"}`);
 }
 
-/**
- * Installs every package sequentially. Skipped packages are reported but do not stop the run.
- * Returns the list of skipped package names.
- */
-async function installDependencies(py, packages) {
-  const skipped = [];
-  for (let i = 0; i < packages.length; i++) {
-    const pkg = packages[i];
-    const percent = 10 + Math.round((i / packages.length) * 50);
-    if (pkg.skipped) {
-      skipped.push(pkg.name);
-      continue;
-    }
-    setStatus(`Installing ${pkg.name}…`, percent);
-    try {
-      await installOne(py, pkg);
-    } catch (err) {
-      const failure = new Error(
-        `Package "${pkg.name}" failed to install after ${MAX_ATTEMPTS} attempts. ${err.message}`
-      );
-      failure.step = `Installing ${pkg.name}`;
-      throw failure;
-    }
+async function installDependencies(py, requirementsText) {
+  const all = parseRequirements(requirementsText);
+  const skipped = all.filter((pkg) => SKIP_IN_PREVIEW.has(pkg.name));
+  const packages = all.filter((pkg) => !SKIP_IN_PREVIEW.has(pkg.name));
+  if (skipped.length) {
+    console.info("[preview] skipped packages that cannot run in the browser:", skipped.map((p) => p.name));
   }
-  return skipped;
-}
-
-/** Writes every project file into the in-browser file system. */
-async function writeProject(py, files) {
-  for (const file of files) {
-    const content = await fetchText(file);
-    const dir = file.split("/").slice(0, -1).join("/");
-    py.FS.mkdirTree(`/home/pyodide/project/${dir}`.replace(/\/+$/, ""));
-    py.FS.writeFile(`/home/pyodide/project/${file}`, content);
+  for (let i = 0; i < packages.length; i += 1) {
+    await installOne(py, packages[i], i + 1, packages.length);
   }
 }
 
-/** Renders every page in PAGE_LIST into the cache for quick navigation. */
-async function renderPages(py) {
-  const cache = {};
-  for (const path of Object.keys(PAGE_LIST)) {
-    cache[path] = await renderPath(py, path);
+/* ---------- Project files ---------- */
+
+async function writeProject(py) {
+  py.FS.mkdirTree(PROJECT_DIR);
+  for (const path of PROJECT_FILES) {
+    const url = `./${path}`;
+    const content = await fetchText(url);
+    const target = `${PROJECT_DIR}/${path}`;
+    const dir = target.substring(0, target.lastIndexOf("/"));
+    py.FS.mkdirTree(dir);
+    py.FS.writeFile(target, content);
   }
-  return cache;
 }
 
-/** Renders one path through Django and returns the HTML string. */
-async function renderPath(py, path) {
+/* Load preview/pyodide_bootstrap.py into the Python globals so prepare and render_path exist. */
+function loadBootstrap(py) {
+  const source = py.FS.readFile(BOOTSTRAP_PATH, { encoding: "utf8" });
+  py.runPython(source, { globals: py.globals });
+  const missing = ["prepare", "render_path"].filter((name) => !py.globals.has(name));
+  if (missing.length) {
+    throw new Error(`Bootstrap did not define: ${missing.join(", ")}`);
+  }
+}
+
+/* ---------- Django boot and rendering ---------- */
+
+async function bootDjango(py) {
+  setStatus("Preparing Django…", 75);
+  const prepare = py.globals.get("prepare");
+  const result = prepare(PROJECT_DIR);
+  if (result && result.toString() !== "ok") {
+    throw new Error(`Django setup returned: ${result}`);
+  }
+  setStatus("Running database migrations…", 85);
+}
+
+function renderPath(py, path) {
   const render = py.globals.get("render_path");
   return render(path);
 }
 
-/** Boots Django: installs packages, confirms the import, then prepares the project. */
-async function bootDjango(py, packages) {
-  setStatus("Installing Django and dependencies…", 10);
-  const skipped = await installDependencies(py, packages);
-  if (skipped.length) {
-    console.info("Skipped in preview:", skipped.join(", "));
+async function renderPages(py) {
+  const failures = [];
+  const pages = {};
+  for (const [label, path] of PAGE_LIST) {
+    try {
+      pages[label] = renderPath(py, path);
+    } catch (err) {
+      console.error(`[preview] route "${label}" (${path}) failed`, err);
+      failures.push(`${label} (${path}): ${err.message}`);
+    }
   }
-  setStatus("Checking Django…", 65);
-  await py.runPythonAsync("import django");
-  setStatus("Preparing the project…", 75);
-  const prepare = py.globals.get("prepare");
-  await prepare();
+  if (!pages.home) {
+    throw new Error(`Home page failed to render. ${failures.join("; ")}`);
+  }
+  if (failures.length) {
+    console.warn("[preview] some routes failed:", failures);
+  }
+  return pages.home;
 }
 
-/** Main entry point: called by index.html on load. */
-export async function runDjangoPreview() {
-  let step = "Loading Python runtime";
+/* ---------- Main flow ---------- */
+
+async function runDjangoPreview() {
+  lastStep = "Starting preview";
   try {
-    setStatus("Loading Python runtime…", 2);
-    const py = await withTimeout(loadRuntime(), INSTALL_TIMEOUT_MS, "Loading the Python runtime");
+    setStatus("Loading Python runtime…", 5);
+    lastStep = "Loading Python runtime";
+    const py = await loadRuntime();
 
-    step = "Installing micropip";
-    await withTimeout(py.loadPackage(MICROPIP_NAME), INSTALL_TIMEOUT_MS, "Installing micropip");
+    lastStep = "Reading requirements.txt";
+    setStatus("Reading requirements.txt…", 8);
+    const requirements = await fetchText(REQUIREMENTS_URL);
 
-    step = "Reading requirements.txt";
-    setStatus("Reading requirements.txt…", 6);
-    const requirementsText = await fetchText(REQUIREMENTS_PATH);
-    const packages = parseRequirements(requirementsText);
+    lastStep = "Writing project files";
+    setStatus("Copying project files…", 10);
+    await writeProject(py);
 
-    step = "Copying project files";
-    setStatus("Copying project files…", 8);
-    const files = [
-      "manage.py",
-      "config/settings.py",
-      "config/urls.py",
-      "config/wsgi.py",
-      "preview/__init__.py",
-      "preview/pyodide_bootstrap.py",
-      "preview/preview_settings.py",
-    ];
-    await writeProject(py, files);
+    lastStep = "Loading preview bootstrap";
+    setStatus("Loading preview bootstrap…", 12);
+    loadBootstrap(py);
 
-    step = "Installing dependencies";
-    await bootDjango(py, packages);
+    lastStep = "Installing Django and dependencies";
+    setStatus("Installing Django and dependencies…", 15);
+    await installDependencies(py, requirements);
 
-    step = "Rendering pages";
-    setStatus("Rendering pages…", 90);
-    const cache = await renderPages(py);
+    lastStep = "Starting Django";
+    await bootDjango(py);
+
+    lastStep = "Rendering home page";
+    setStatus("Rendering home page…", 95);
+    const html = await renderPages(py);
 
     setStatus("Ready", 100);
-    showFrame(cache["/"]);
+    showFrame(html);
   } catch (err) {
-    const message = err && err.message ? err.message : String(err);
-    const failingStep = (err && err.step) || step;
-    console.error(`Preview failed at step: ${failingStep}`, err);
-    showError(
-      failingStep,
-      `The preview could not start. ${message}`,
-      err && err.stack ? err.stack : message
-    );
+    /* Drop the runtime so Retry starts from a clean Pyodide instance. */
+    pyodideInstance = null;
+    showError(lastStep, err.message, err.stack || String(err));
   }
 }
 
-// Run on load and wire the Retry button.
-document.addEventListener("DOMContentLoaded", () => {
-  const retry = el.retry();
+function init() {
+  const retry = ui.retry();
   if (retry) {
     retry.addEventListener("click", () => {
-      const errorBox = el.error();
-      if (errorBox) errorBox.hidden = true;
-      runDjangoPreview();
+      retry.disabled = true;
+      if (ui.error()) ui.error().hidden = true;
+      runDjangoPreview().finally(() => {
+        retry.disabled = false;
+      });
     });
   }
-  runDjangoPreview();
+  runDjangoPreview().catch((err) => {
+    console.error("[preview] unexpected error", err);
+  });
+}
+
+window.addEventListener("unhandledrejection", (event) => {
+  console.error("[preview] unhandled rejection", event.reason);
+  event.preventDefault();
 });
+
+document.addEventListener("DOMContentLoaded", init);
