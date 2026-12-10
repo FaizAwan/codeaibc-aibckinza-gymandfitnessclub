@@ -1,167 +1,98 @@
-/*
- * CodeAIBC preview runner.
- * Loads Pyodide, installs Django from requirements.txt, copies the project
- * files into the Pyodide file system and renders pages inside #preview.
+/* CodeAIBC Studio: Pyodide Django preview runner.
  *
- * All request URLs are resolved against document.baseURI, so the preview
- * works from any sub-folder. Never use absolute "/" paths in this file.
+ * Exposes a single entry point, init(). The Pyodide runtime is initialised
+ * once per page session and cached in a module-level promise, so repeated
+ * calls reuse the same instance and never reinstall packages.
  */
 
 const PYODIDE_VERSION = "0.26.4";
-const PYODIDE_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
-const PROJECT_ROOT = "/home/pyodide/project";
-const FETCH_TIMEOUT_MS = 15000;
-const INSTALL_TIMEOUT_MS = 60000;
-const MAX_FETCH_ATTEMPTS = 2;
-const PAGE_LIST = [
-  "/",
-  "/features/",
-  "/pricing/",
-  "/services/",
-  "/about/",
-  "/contact/",
-  "/login/",
-];
+const PYODIDE_BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
+const DJANGO_SPEC = "Django==5.2.6";
+const STEP_TIMEOUT_MS = 120000;
 
-// Files the preview cannot run without. Any other manifest entry that is
-// missing is logged as a warning and skipped.
-const REQUIRED_FILES = [
-  "manage.py",
-  "config/settings.py",
-  "config/urls.py",
-  "requirements.txt",
-  "preview/pyodide_bootstrap.py",
-  "preview/preview_settings.py",
-];
-
-// Manifest of project files copied into Pyodide. Paths are relative to the
-// project root. Missing optional files are skipped with a warning.
-const PROJECT_FILES = [
-  "manage.py",
-  "requirements.txt",
-  ".env.example",
-  "config/__init__.py",
-  "config/settings.py",
-  "config/urls.py",
-  "config/wsgi.py",
-  "accounts/__init__.py",
-  "accounts/admin.py",
-  "accounts/apps.py",
-  "accounts/forms.py",
-  "accounts/models.py",
-  "accounts/permissions.py",
-  "accounts/security.py",
-  "accounts/tests.py",
-  "accounts/urls.py",
-  "accounts/views.py",
-  "accounts/migrations/__init__.py",
-  "tenants/__init__.py",
-  "tenants/admin.py",
-  "tenants/apps.py",
-  "tenants/context_processors.py",
-  "tenants/gateways.py",
-  "tenants/middleware.py",
-  "tenants/models.py",
-  "tenants/scoping.py",
-  "tenants/services.py",
-  "tenants/uploads.py",
-  "tenants/urls.py",
-  "tenants/views.py",
-  "tenants/migrations/__init__.py",
-  "website/__init__.py",
-  "website/apps.py",
-  "website/models.py",
-  "website/sitemaps.py",
-  "website/urls.py",
-  "website/views.py",
-  "gym/__init__.py",
-  "gym/apps.py",
-  "gym/urls.py",
-  "superadmin/__init__.py",
-  "superadmin/apps.py",
-  "superadmin/urls.py",
-  "superadmin/urls.py",
-  "preview/__init__.py",
-  "preview/pyodide_bootstrap.py",
-  "preview/preview_settings.py",
-  "templates/base.html",
-  "templates/robots.txt",
-  "templates/accounts/login.html",
-  "templates/tenants/billing.html",
-  "templates/website/home.html",
-  "templates/website/about.html",
-  "templates/website/contact.html",
-  "templates/website/features.html",
-  "templates/website/pricing.html",
-  "templates/website/services.html",
-];
-
-let pyodideInstance = null;
-let currentRunId = 0;
-
-/* ---------- DOM helpers ---------- */
+// Module-level cache: one bootstrap per page session.
+let runtimePromise = null;
 
 const $ = (id) => document.getElementById(id);
 
-const ui = {
-  status: () => $("preview-status"),
-  statusText: () => $("preview-status-text"),
-  progress: () => $("preview-progress"),
-  error: () => $("preview-error"),
-  errorMessage: () => $("preview-error-message"),
-  errorStep: () => $("preview-error-step"),
-  errorDetails: () => $("preview-error-details"),
-  retry: () => $("preview-retry"),
-  frame: () => $("preview-frame"),
-};
+/* ---------- Status and UI helpers ---------- */
 
-function setStatus(text, percent) {
-  const statusEl = ui.status();
-  const textEl = ui.statusText();
-  const barEl = ui.progress();
-  if (statusEl) statusEl.hidden = false;
-  if (textEl) textEl.textContent = text;
-  if (barEl && typeof percent === "number") {
-    barEl.style.width = `${Math.max(0, Math.min(100, percent))}%`;
-  }
-  console.info(`[preview] ${text}`);
+function status(message) {
+  const el = $("status");
+  if (el) el.textContent = message;
+}
+
+function statusText(message) {
+  status(message);
+}
+
+function progress(visible) {
+  const bar = $("progress");
+  if (bar) bar.hidden = !visible;
+}
+
+function error(visible) {
+  const panel = $("error");
+  if (panel) panel.hidden = !visible;
+}
+
+function errorMessage(message) {
+  const el = $("errorMessage");
+  if (el) el.textContent = message;
+}
+
+function errorStep(step) {
+  const el = $("errorStep");
+  if (el) el.textContent = step;
+}
+
+function errorDetails(details) {
+  const el = $("errorDetails");
+  if (el) el.textContent = details || "";
+}
+
+function retry() {
+  const btn = $("retry");
+  if (btn) btn.disabled = false;
+}
+
+function frame() {
+  return $("preview");
+}
+
+function setStatus(message, busy = true) {
+  statusText(message);
+  progress(busy);
 }
 
 function showError(step, message, details) {
-  const errorEl = ui.error();
-  const statusEl = ui.status();
-  const frameEl = ui.frame();
-  if (statusEl) statusEl.hidden = true;
-  if (frameEl) frameEl.hidden = true;
-  if (errorEl) errorEl.hidden = false;
-  if (ui.errorStep()) ui.errorStep().textContent = `Failed at: ${step}`;
-  if (ui.errorMessage()) ui.errorMessage().textContent = message;
-  if (ui.errorDetails()) ui.errorDetails().textContent = details || "";
-  console.error(`[preview] ${step}: ${message}`, details || "");
+  status("Preview unavailable");
+  progress(false);
+  errorStep(step);
+  errorMessage(message);
+  errorDetails(details);
+  error(true);
+  retry();
 }
 
-function showFrame() {
-  const errorEl = ui.error();
-  const statusEl = ui.status();
-  const frameEl = ui.frame();
-  if (errorEl) errorEl.hidden = true;
-  if (statusEl) statusEl.hidden = true;
-  if (frameEl) {
-    frameEl.hidden = false;
-    frameEl.classList.add("is-visible");
-  }
+function showFrame(html) {
+  const el = frame();
+  if (!el) return;
+  el.hidden = false;
+  el.srcdoc = html;
 }
 
 function renderHtmlFrame(html) {
-  const frameEl = ui.frame();
-  if (!frameEl) return;
-  frameEl.srcdoc = html;
+  showFrame(html);
+  error(false);
+  status("Ready");
+  progress(false);
 }
 
 /* ---------- Network helpers ---------- */
 
 function resolveUrl(path) {
-  // Build every URL from the page's base so the preview works in any folder.
+  // Resolve relative to the page (index.html), never the domain root.
   return new URL(path, document.baseURI).toString();
 }
 
@@ -169,7 +100,7 @@ function withTimeout(promise, ms, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`Timed out after ${ms} ms: ${label}`)),
+      () => reject(new Error(`${label} timed out after ${ms / 1000}s`)),
       ms
     );
   });
@@ -178,277 +109,267 @@ function withTimeout(promise, ms, label) {
 
 async function fetchText(path) {
   const url = resolveUrl(path);
-  let lastError = null;
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(
+      `Could not load ${path} (${url}). HTTP ${response.status}`
+    );
+  }
+  return response.text();
+}
 
-  for (let attempt = 1; attempt <= MAX_FETCH_ATTEMPTS; attempt += 1) {
-    try {
-      const response = await withTimeout(
-        fetch(url, { cache: "no-cache", credentials: "same-origin" }),
-        FETCH_TIMEOUT_MS,
-        url
-      );
-      if (!response.ok) {
-        const message = `HTTP ${response.status} ${response.statusText} for ${url}`;
-        console.warn(`[preview] fetch failed: ${message}`);
-        const err = new Error(message);
-        err.status = response.status;
-        err.url = url;
-        throw err;
-      }
-      return await response.text();
-    } catch (err) {
-      lastError = err;
-      // A 4xx/5xx answer will not change on retry; only network errors retry.
-      if (err.status) break;
-      console.warn(
-        `[preview] attempt ${attempt} failed for ${url}: ${err.message}`
-      );
+/* ---------- Runtime bootstrap ---------- */
+
+function injectLoaderScript() {
+  return new Promise((resolve, reject) => {
+    if (window.loadPyodide) {
+      resolve();
+      return;
     }
-  }
-
-  const failure = new Error(
-    `Could not load ${path}. ${lastError ? lastError.message : "Unknown error"}`
-  );
-  failure.url = url;
-  failure.status = lastError && lastError.status;
-  throw failure;
+    const script = document.createElement("script");
+    script.src = `${PYODIDE_BASE}pyodide.js`;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () =>
+      reject(new Error(`Network error loading ${script.src}`));
+    document.head.appendChild(script);
+  });
 }
 
-/* ---------- Pyodide and packages ---------- */
-
-async function loadRuntime() {
-  if (pyodideInstance) return pyodideInstance;
-  setStatus("Loading Python runtime…", 10);
-  if (typeof loadPyodide !== "function") {
-    throw new Error("Pyodide loader script did not load. Check your connection.");
-  }
-  pyodideInstance = await withTimeout(
-    loadPyodide({ indexURL: PYODIDE_URL }),
-    INSTALL_TIMEOUT_MS,
-    "loadPyodide"
-  );
-  return pyodideInstance;
+function loadPyodideScript() {
+  return withTimeout(injectLoaderScript(), STEP_TIMEOUT_MS, "Loading Pyodide");
 }
+
+function checkWebAssembly() {
+  if (typeof WebAssembly === "undefined") {
+    throw new Error(
+      "This browser does not support WebAssembly, so the Python preview cannot run. Try a current version of Chrome, Firefox, Safari or Edge."
+    );
+  }
+}
+
+async function loadRuntime(onStatus) {
+  checkWebAssembly();
+  onStatus("Loading Python runtime…");
+  await loadPyodideScript();
+  return withTimeout(
+    window.loadPyodide({ indexURL: PYODIDE_BASE }),
+    STEP_TIMEOUT_MS,
+    "Starting Pyodide"
+  );
+}
+
+async function installMicropip(pyodide, onStatus) {
+  onStatus("Preparing package installer…");
+  await withTimeout(
+    pyodide.loadPackage("micropip"),
+    STEP_TIMEOUT_MS,
+    "Loading micropip"
+  );
+}
+
+async function installDjango(pyodide, onStatus) {
+  onStatus("Installing Django…");
+  // Fixed, static Python snippet: no string concatenation of user content.
+  await withTimeout(
+    pyodide.runPythonAsync(`
+import micropip
+await micropip.install("${DJANGO_SPEC}")
+`),
+    STEP_TIMEOUT_MS,
+    "Installing Django"
+  );
+}
+
+async function verifyDjango(pyodide) {
+  // Confirm Django is importable before declaring the runtime ready.
+  const version = await pyodide.runPythonAsync(`
+import django
+django.get_version()
+`);
+  if (!String(version).startsWith("5.2.6")) {
+    throw new Error(
+      `Expected Django 5.2.6 but found ${version} after installation.`
+    );
+  }
+  return version;
+}
+
+/* Single-flight initialiser: concurrent and repeat calls share one promise. */
+function getPyodideRuntime(onStatus = () => {}) {
+  if (runtimePromise) return runtimePromise;
+
+  runtimePromise = (async () => {
+    let step = "loading the Python runtime";
+    try {
+      const pyodide = await loadRuntime(onStatus);
+      step = "loading micropip";
+      await installMicropip(pyodide, onStatus);
+      step = "installing Django";
+      await installDjango(pyodide, onStatus);
+      step = "verifying Django";
+      await verifyDjango(pyodide);
+      onStatus("Ready");
+      return pyodide;
+    } catch (err) {
+      runtimePromise = null; // allow Retry to start a fresh attempt
+      err.step = step;
+      throw err;
+    }
+  })();
+
+  return runtimePromise;
+}
+
+function resetRuntime() {
+  runtimePromise = null;
+}
+
+/* ---------- Project loading and rendering ---------- */
 
 function parseRequirements(text) {
   return text
-    .split(/\r?\n/)
-    .map((line) => line.replace(/#.*$/, "").trim())
-    .filter((line) => line.length > 0 && !line.startsWith("-"));
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"));
 }
 
-async function installOne(py, spec, index, total) {
-  const name = spec.split(/[<>=!~\[]/)[0].trim();
-  setStatus(`Installing ${name} (${index + 1}/${total})…`, 15 + (index / total) * 40);
-
-  let lastError = null;
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    try {
-      await withTimeout(
-        py.loadPackage("micropip").then(() => py.pyimport("micropip").install(spec)),
-        INSTALL_TIMEOUT_MS,
-        spec
-      );
-      return { name, ok: true };
-    } catch (err) {
-      lastError = err;
-      console.warn(`[preview] install ${spec} attempt ${attempt} failed`, err);
-    }
-  }
-  return { name, ok: false, error: lastError };
-}
-
-async function installDependencies(py, requirementsText) {
-  const specs = parseRequirements(requirementsText);
-  const failures = [];
-  for (let i = 0; i < specs.length; i += 1) {
-    const result = await installOne(py, specs[i], i, specs.length);
-    if (!result.ok) {
-      failures.push(result);
-    }
-  }
-  if (failures.length) {
-    const first = failures[0];
-    const message = `Package "${first.name}" failed to install. ${
-      first.error ? first.error.message : ""
-    }`;
-    throw new Error(message);
-  }
-  // Confirm Django is importable before continuing.
-  py.runPython("import django");
-}
-
-/* ---------- Project files ---------- */
-
-async function writeProject(py) {
-  const results = await Promise.all(
-    PROJECT_FILES.map(async (path) => {
-      try {
-        const text = await fetchText(path);
-        return { path, text, ok: true };
-      } catch (err) {
-        return { path, ok: false, error: err };
-      }
-    })
+async function installOne(pyodide, spec) {
+  await withTimeout(
+    pyodide.runPythonAsync(`
+import micropip
+await micropip.install("${spec}")
+`),
+    STEP_TIMEOUT_MS,
+    `Installing ${spec}`
   );
+}
 
-  const missingRequired = [];
-  for (const result of results) {
-    const target = `${PROJECT_ROOT}/${result.path}`;
-    if (!result.ok) {
-      if (REQUIRED_FILES.includes(result.path)) {
-        missingRequired.push(result);
-      } else {
-        console.warn(`[preview] skipped optional file ${result.path}`, result.error);
-      }
-      continue;
+async function installDependencies(pyodide, specs, onStatus) {
+  for (const spec of specs) {
+    onStatus(`Installing ${spec}…`);
+    await installOne(pyodide, spec);
+  }
+}
+
+async function writeProject(pyodide, files) {
+  for (const [path, content] of Object.entries(files)) {
+    const parts = path.split("/");
+    let dir = "/home/pyodide";
+    for (const part of parts.slice(0, -1)) {
+      dir = `${dir}/${part}`;
+      pyodide.FS.mkdirTree(dir);
     }
-    const dir = target.substring(0, target.lastIndexOf("/"));
-    py.FS.mkdirTree(dir);
-    py.FS.writeFile(target, result.text);
-  }
-
-  if (missingRequired.length) {
-    const first = missingRequired[0];
-    const err = new Error(
-      `Required file "${first.path}" could not be loaded. ${first.error.message}`
-    );
-    err.path = first.path;
-    err.url = first.error.url;
-    throw err;
-  }
-
-  py.FS.mkdirTree(`${PROJECT_ROOT}/templates`);
-  py.runPython(`import sys\nif "${PROJECT_ROOT}" not in sys.path:\n    sys.path.insert(0, "${PROJECT_ROOT}")`);
-}
-
-async function loadBootstrap(py) {
-  const path = `${PROJECT_ROOT}/preview/pyodide_bootstrap.py`;
-  const source = py.FS.readFile(path, { encoding: "utf8" });
-  py.runPython(source);
-  // Verify the bootstrap defined the functions the runner depends on.
-  if (!py.globals.has("prepare")) {
-    throw new Error('Bootstrap is missing function "prepare" (preview/pyodide_bootstrap.py).');
-  }
-  if (!py.globals.has("render_path")) {
-    throw new Error('Bootstrap is missing function "render_path" (preview/pyodide_bootstrap.py).');
+    pyodide.FS.writeFile(`/home/pyodide/${path}`, content);
   }
 }
 
-/* ---------- Django boot and render ---------- */
-
-async function bootDjango(py) {
-  setStatus("Preparing Django and migrations…", 80);
-  const prepare = py.globals.get("prepare");
-  await prepare();
+async function loadBootstrap(pyodide) {
+  const code = await fetchText("preview/pyodide_bootstrap.py");
+  pyodide.FS.writeFile("/home/pyodide/pyodide_bootstrap.py", code);
+  return pyodide;
 }
 
-async function renderPath(py, path) {
-  const render = py.globals.get("render_path");
-  const html = await render(path);
-  return html;
+async function bootDjango(pyodide) {
+  setStatus("Starting Django…");
+  await withTimeout(
+    pyodide.runPythonAsync(`
+import sys
+sys.path.insert(0, "/home/pyodide")
+from pyodide_bootstrap import prepare
+prepare()
+`),
+    STEP_TIMEOUT_MS,
+    "Starting Django"
+  );
 }
 
-async function renderPages(py) {
-  const rendered = {};
-  const failed = [];
-  for (const route of PAGE_LIST) {
-    try {
-      rendered[route] = await renderPath(py, route);
-    } catch (err) {
-      failed.push(route);
-      console.error(`[preview] route "${route}" failed to render`, err);
-    }
-  }
-  if (rendered["/"]) {
-    renderHtmlFrame(rendered["/"]);
-  }
-  if (failed.length) {
-    console.warn(`[preview] routes that failed: ${failed.join(", ")}`);
-  }
-  return { rendered, failed };
+async function renderPath(pyodide, path) {
+  const result = await pyodide.runPythonAsync(`
+from pyodide_bootstrap import render_path
+render_path(${JSON.stringify(path)})
+`);
+  return String(result);
 }
 
-/* ---------- Orchestration ---------- */
+async function renderPages(pyodide, paths) {
+  for (const path of paths) {
+    setStatus(`Rendering ${path}…`);
+    const html = await renderPath(pyodide, path);
+    showFrame(html);
+  }
+}
 
-async function runDjangoPreview(runId) {
-  let step = "Loading Python runtime";
+async function runDjangoPreview(files, specs, paths) {
+  let step = "loading the Python runtime";
   try {
-    setStatus("Starting preview…", 5);
-    const py = await loadRuntime();
-    if (runId !== currentRunId) return;
-
-    step = "Reading requirements.txt";
-    setStatus("Reading requirements.txt…", 20);
-    const requirements = await fetchText("requirements.txt");
-    if (runId !== currentRunId) return;
-
-    step = "Installing Django and dependencies";
-    await installDependencies(py, requirements);
-    if (runId !== currentRunId) return;
-
-    step = "Copying project files";
-    setStatus("Copying project files…", 65);
-    await writeProject(py);
-    if (runId !== currentRunId) return;
-
-    step = "Loading bootstrap";
-    await loadBootstrap(py);
-    if (runId !== currentRunId) return;
-
-    step = "Running migrations";
-    await bootDjango(py);
-    if (runId !== currentRunId) return;
-
-    step = "Rendering home page";
-    setStatus("Rendering pages…", 92);
-    const { rendered } = await renderPages(py);
-    if (runId !== currentRunId) return;
-    if (!rendered["/"]) {
-      throw new Error('The home page "/" did not render.');
-    }
-
-    setStatus("Preview ready", 100);
-    showFrame();
+    const pyodide = await getPyodideRuntime((msg) => setStatus(msg));
+    step = "loading the project files";
+    setStatus("Loading project files…");
+    await writeProject(pyodide, files);
+    await loadBootstrap(pyodide);
+    step = "installing project dependencies";
+    await installDependencies(pyodide, specs, (msg) => setStatus(msg));
+    step = "starting Django";
+    await bootDjango(pyodide);
+    step = "rendering pages";
+    await renderPages(pyodide, paths);
+    error(false);
+    status("Ready");
+    progress(false);
   } catch (err) {
-    // Reset Pyodide so Retry starts from a clean runtime.
-    pyodideInstance = null;
-    const details = [
-      err && err.message ? err.message : String(err),
-      err && err.url ? `URL: ${err.url}` : null,
-      err && err.status ? `HTTP status: ${err.status}` : null,
-      err && err.stack ? err.stack : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    let message = err && err.message ? err.message : "Unknown error";
-    if (err && err.url && /Failed to fetch|NetworkError/i.test(message)) {
-      message =
-        `The browser could not load ${err.url}. Check that the file exists and ` +
-        "that no browser extension is blocking the request, then press Retry.";
-    }
-    showError(step, message, details);
+    showError(
+      err.step || step,
+      err.message || "Unknown error",
+      err.stack || String(err)
+    );
   }
 }
 
-function init() {
-  const retryBtn = ui.retry();
-  if (retryBtn) {
-    retryBtn.addEventListener("click", () => {
-      currentRunId += 1;
-      pyodideInstance = null;
-      const errorEl = ui.error();
-      if (errorEl) errorEl.hidden = true;
-      runDjangoPreview(currentRunId);
+/* ---------- Entry point ---------- */
+
+async function init() {
+  const btn = $("retry");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      resetRuntime();
+      init();
     });
   }
-  currentRunId += 1;
-  runDjangoPreview(currentRunId);
+
+  let specs = [];
+  let files = {};
+  try {
+    const reqText = await fetchText("requirements.txt").catch(() => "");
+    specs = parseRequirements(reqText);
+    if (!specs.includes(DJANGO_SPEC)) specs.unshift(DJANGO_SPEC);
+    files = await loadProjectFiles();
+    const paths = ["/"];
+    await runDjangoPreview(files, specs, paths);
+  } catch (err) {
+    showError("reading the project", err.message, err.stack || String(err));
+  }
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", init);
-} else {
-  init();
+async function loadProjectFiles() {
+  // Preview only needs the Django-side project files, read relative to index.html.
+  const list = [
+    "config/settings.py",
+    "config/urls.py",
+    "manage.py",
+  ];
+  const files = {};
+  for (const path of list) {
+    try {
+      files[path] = await fetchText(path);
+    } catch {
+      // Optional file: skip if absent rather than failing the whole preview.
+    }
+  }
+  return files;
 }
+
+// Exported entry point: runner.js is loaded as a classic script from index.html.
+window.codeAibcPreview = { init, getPyodideRuntime };
+init();

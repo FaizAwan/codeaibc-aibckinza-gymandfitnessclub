@@ -1,170 +1,168 @@
+/* Preview UI: loading, status and error states.
+ * Uses CSS variables with fallbacks so it works without a global theme. */
+
 :root {
-  --color-bg: #f6f7fb;
-  --color-surface: #ffffff;
-  --color-text: #1b1f2a;
-  --color-muted: #4a5366;
-  --color-primary: #2550d6;
-  --color-primary-hover: #1d42b0;
-  --color-primary-active: #163486;
-  --color-danger: #b42318;
-  --color-focus: #0b5cff;
-  --space-1: 0.5rem;
-  --space-2: 1rem;
-  --space-3: 1.5rem;
-  --radius: 10px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --pv-bg: #ffffff;
+  --pv-fg: #1a1d24;
+  --pv-muted: #5b6272;
+  --pv-border: #d9dde6;
+  --pv-accent: #2d5bff;
+  --pv-accent-hover: #1f47d6;
+  --pv-danger: #b42318;
+  --pv-danger-bg: #fef3f2;
+  --pv-radius: 10px;
+  --pv-focus: 0 0 0 3px rgba(45, 91, 255, 0.35);
 }
 
-* { box-sizing: border-box; }
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
 
+html,
 body {
   margin: 0;
-  font-family: var(--font);
-  color: var(--color-text);
-  background: var(--color-bg);
+  padding: 0;
+  height: 100%;
+  background: var(--pv-bg);
+  color: var(--pv-fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow-x: hidden;
+}
+
+#status {
+  font-size: clamp(0.9rem, 0.85rem + 0.2vw, 1rem);
+  color: var(--pv-muted);
   line-height: 1.5;
 }
 
-.preview-shell {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: var(--space-3) var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 100vh;
-}
-
-.preview-header h1 {
-  font-size: clamp(1.25rem, 2.5vw, 1.75rem);
-  margin: 0;
-}
-
-.preview-subtitle {
-  margin: 0;
-  color: var(--color-muted);
-}
-
-.preview-status,
-.preview-error {
-  background: var(--color-surface);
-  border-radius: var(--radius);
-  padding: var(--space-3);
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  align-items: flex-start;
-}
-
-.preview-status[hidden],
-.preview-error[hidden],
-.preview-frame-wrap[hidden] { display: none; }
-
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid #d0d5e2;
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 0.9s linear infinite;
-}
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.preview-status progress {
+/* Non-blocking progress indicator */
+#progress {
   width: 100%;
-  max-width: 420px;
-  accent-color: var(--color-primary);
+  height: 4px;
+  border-radius: 999px;
+  background: var(--pv-border);
+  overflow: hidden;
+  margin-top: 0.5rem;
 }
 
-.preview-error h2 {
-  margin: 0;
-  font-size: 1.15rem;
-  color: var(--color-danger);
+#progress[hidden] {
+  display: none;
 }
 
-.preview-error-step {
-  color: var(--color-muted);
-  margin: 0;
-  font-size: 0.9rem;
+#progress::after {
+  content: "";
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: var(--pv-accent);
+  border-radius: inherit;
+  animation: pv-indeterminate 1.2s ease-in-out infinite;
 }
 
-.preview-details {
-  width: 100%;
-  max-width: 100%;
+@keyframes pv-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
 }
 
-.preview-details pre {
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: #f0f2f7;
-  padding: var(--space-1);
-  border-radius: 6px;
+@media (prefers-reduced-motion: reduce) {
+  #progress::after { animation: none; width: 100%; opacity: 0.6; }
+}
+
+/* Error panel */
+#error {
+  margin: clamp(0.75rem, 2vw, 1.5rem);
+  padding: clamp(1rem, 2.5vw, 1.5rem);
+  border: 1px solid #f9c4bf;
+  background: var(--pv-danger-bg);
+  border-radius: var(--pv-radius);
+  max-width: 48rem;
+}
+
+#error[hidden] {
+  display: none;
+}
+
+#errorStep {
+  font-weight: 600;
+  color: var(--pv-danger);
+  margin: 0 0 0.25rem;
+  font-size: clamp(0.95rem, 0.9rem + 0.2vw, 1.05rem);
+}
+
+#errorMessage {
+  margin: 0 0 0.75rem;
+  overflow-wrap: anywhere;
+  font-size: clamp(0.9rem, 0.85rem + 0.2vw, 1rem);
+}
+
+#errorDetails {
+  margin: 0 0 1rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.8rem;
-  overflow-x: auto;
-  max-width: 100%;
+  color: var(--pv-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 10rem;
+  overflow: auto;
 }
 
-.btn {
+/* Retry button: hover, focus, active, disabled and loading states */
+#retry {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  background: var(--pv-accent);
+  color: #ffffff;
   font: inherit;
   font-weight: 600;
-  padding: 0.55rem 1.1rem;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  cursor: pointer;
+  padding: 0.6rem 1.1rem;
   min-height: 44px;
-  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  min-width: 44px;
+  cursor: pointer;
+  transition: background-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
 }
 
-.btn-primary {
-  background: var(--color-primary);
-  color: #ffffff;
+#retry:hover {
+  background: var(--pv-accent-hover);
 }
 
-.btn-primary:hover { background: var(--color-primary-hover); }
-.btn-primary:active { background: var(--color-primary-active); }
-.btn:focus-visible {
-  outline: 3px solid var(--color-focus);
-  outline-offset: 2px;
-}
-.btn:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.btn[aria-busy="true"] { cursor: progress; }
-
-.preview-frame-wrap {
-  flex: 1 1 auto;
-  min-height: 60vh;
-  background: var(--color-surface);
-  border-radius: var(--radius);
-  overflow: hidden;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
-  animation: fade-in 0.35s ease-out;
+#retry:focus-visible {
+  outline: none;
+  box-shadow: var(--pv-focus);
 }
 
-.preview-frame-wrap iframe {
+#retry:active {
+  transform: translateY(1px);
+}
+
+#retry:disabled {
+  background: #9aa3b5;
+  cursor: progress;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Preview frame sizing */
+#preview {
   width: 100%;
-  height: 100%;
   min-height: 60vh;
   border: 0;
   display: block;
 }
 
-@keyframes fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+#preview[hidden] {
+  display: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .spinner { animation-duration: 3s; }
-  .preview-frame-wrap { animation: none; }
-  .btn { transition: none; }
-}
-
+/* Small screens */
 @media (max-width: 480px) {
-  .preview-shell { padding: var(--space-2) 0.75rem; }
-  .preview-status, .preview-error { padding: var(--space-2); }
-  .preview-frame-wrap, .preview-frame-wrap iframe { min-height: 50vh; }
+  #error {
+    margin: 0.75rem;
+    padding: 1rem;
+  }
+  #retry {
+    width: 100%;
+  }
 }
