@@ -1,65 +1,72 @@
-"""Prepares Django inside Pyodide. Idempotent: safe to run more than once.
+# preview/pyodide_bootstrap.py
+# Runs inside Pyodide. Idempotent: running it twice does not duplicate sys.path entries
+# or re-run Django setup. Exposes prepare() and render_path(path) to runner.js.
 
-Called from runner.js after micropip has installed the packages listed in
-requirements.txt. This module only prepares sys.path, the settings module
-and the database; package installation happens in JavaScript so each
-failure can be reported to the user with its package name.
-"""
 import os
 import sys
 
 PROJECT_ROOT = "/home/pyodide/project"
-PACKAGES_MISSING_OK = {"python-dotenv"}  # optional: project loads without it
+SETTINGS_MODULE = "preview.preview_settings"
+
+_prepared = False
 
 
-def _ensure_path(path):
-    if path not in sys.path:
-        sys.path.insert(0, path)
+def _ensure_path():
+    """Adds the project root to sys.path once."""
+    if PROJECT_ROOT not in sys.path:
+        sys.path.insert(0, PROJECT_ROOT)
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", SETTINGS_MODULE)
 
 
 def check_django():
-    """Return the Django version, or raise ImportError with a plain message."""
+    """Confirms Django imports before any project code runs."""
     try:
         import django  # noqa: F401
     except ImportError as exc:
-        raise ImportError(
-            "Django is not installed in the preview. "
-            "The install step did not finish. Details: " + str(exc)
+        raise RuntimeError(
+            "Django is not installed in the preview runtime. "
+            "Check the install step for Django in requirements.txt. "
+            f"Technical detail: {exc}"
         ) from exc
-    import django as _d
-    return _d.get_version()
+    return django.get_version()
 
 
 def prepare():
-    """Configure sys.path and settings, then migrate the in-memory database.
-
-    Returns a short status string for the UI. Raises on real failures so
-    runner.js can show the failing step.
-    """
-    _ensure_path(PROJECT_ROOT)
-    os.environ["DJANGO_SETTINGS_MODULE"] = "preview.preview_settings"
-    os.environ.setdefault("DJANGO_PREVIEW", "1")
-
-    version = check_django()
+    """Configures Django and runs migrations on the in-memory database. Safe to call twice."""
+    global _prepared
+    _ensure_path()
+    check_django()
+    if _prepared:
+        return "already prepared"
 
     import django
-    if not getattr(django.conf.settings, "configured", False):
-        django.setup()
+    django.setup()
 
     from django.core.management import call_command
     call_command("migrate", interactive=False, verbosity=0)
-    return "Django " + version + " ready"
+
+    _prepared = True
+    return "prepared"
 
 
 def render_path(path):
-    """Render a path through Django's test client and return HTML text."""
+    """Returns the HTML for a GET request to the given path, or an error page."""
     from django.test import Client
     from django.test.utils import setup_test_environment
 
     try:
         setup_test_environment()
-    except Exception:
+    except RuntimeError:
+        # Already set up on an earlier render; safe to ignore.
         pass
+
     client = Client()
     response = client.get(path, HTTP_HOST="localhost")
-    return response.status_code, response.content.decode("utf-8", "replace")
+    if response.status_code >= 400:
+        return (
+            f"<!doctype html><meta charset='utf-8'>"
+            f"<main style='font-family:system-ui;padding:2rem'>"
+            f"<h1>Page unavailable</h1><p>{path} returned HTTP {response.status_code}.</p>"
+            f"</main>"
+        )
+    return response.content.decode("utf-8")
