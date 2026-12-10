@@ -2,8 +2,8 @@
 Django settings for the gym SaaS project.
 
 Configuration is read from environment variables. If a `.env` file exists in
-the project root, it is loaded automatically (python-dotenv). Real environment
-variables always win over `.env` values.
+the project root and python-dotenv is installed, it is loaded automatically.
+Real environment variables always win over `.env` values.
 
 Database selection:
 - If DATABASE_URL is set (for example postgres://user:pass@host:5432/dbname),
@@ -15,12 +15,15 @@ import os
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
-from dotenv import load_dotenv
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load .env if present. override=False keeps real environment variables authoritative.
-load_dotenv(BASE_DIR / ".env", override=False)
+# Load .env if python-dotenv is installed. If it is missing, the project still
+# starts and reads only real environment variables.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / ".env", override=False)
+except ImportError:
+    pass
 
 
 def env_bool(name, default=False):

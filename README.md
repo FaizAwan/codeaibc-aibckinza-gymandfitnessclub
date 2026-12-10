@@ -1,11 +1,11 @@
 # Gym SaaS (Django)
 
-A multi-tenant gym management system built with Django.
+A multi-tenant gym management system built with Django 5.2.
 
 ## Requirements
 
 - Python 3.12 or 3.13
-- Dependencies from `requirements.txt`
+- Dependencies from `requirements.txt` (Django 5.2.6, psycopg, python-dotenv, Pillow)
 
 ## Setup
 
@@ -22,7 +22,7 @@ Visit http://127.0.0.1:8000/ for the public site and http://127.0.0.1:8000/accou
 
 ## Configuration
 
-`config/settings.py` loads a `.env` file from the project root automatically when it exists (via `python-dotenv`). Real environment variables always take priority over `.env` values.
+`config/settings.py` loads a `.env` file from the project root when python-dotenv is installed. If python-dotenv is missing, the project still starts, but `.env` is not read automatically; export the variables in your shell instead. Real environment variables always take priority over `.env` values.
 
 ## Database
 
@@ -35,9 +35,9 @@ Visit http://127.0.0.1:8000/ for the public site and http://127.0.0.1:8000/accou
 2. Check the driver: `python -c "import psycopg; print(psycopg.__version__)"`.
 3. If you do not need PostgreSQL yet, clear `DATABASE_URL` to use SQLite.
 
-## Secure cookies
+## Secure cookies and the preview
 
-Secure cookies (`SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`) are enabled only when `DJANGO_DEBUG` is off, because they require HTTPS. The in-browser preview runs over `http://localhost` with debug on, so cookies work there without HTTPS. Production deployments must serve over HTTPS and set `DJANGO_DEBUG=False`.
+Secure cookies (`SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`) are enabled only when `DJANGO_DEBUG` is off, because they require HTTPS. The in-browser preview (`preview/runner.js`, running Django under Pyodide) runs over `http://localhost` with `DEBUG` on, so cookies work there without HTTPS. Production deployments must serve over HTTPS and set `DJANGO_DEBUG=False`.
 
 ## Payments
 
