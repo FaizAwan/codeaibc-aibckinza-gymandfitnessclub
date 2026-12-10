@@ -1,17 +1,26 @@
 """
 Django settings for the gym SaaS project.
 
+Configuration is read from environment variables. If a `.env` file exists in
+the project root, it is loaded automatically (python-dotenv). Real environment
+variables always win over `.env` values.
+
 Database selection:
 - If DATABASE_URL is set (for example postgres://user:pass@host:5432/dbname),
   PostgreSQL is used. This needs the psycopg driver from requirements.txt.
 - If DATABASE_URL is not set, a local SQLite file is used so the project
-  starts with no extra services. Good for development and the live preview.
+  starts with no extra services.
 """
 import os
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load .env if present. override=False keeps real environment variables authoritative.
+load_dotenv(BASE_DIR / ".env", override=False)
 
 
 def env_bool(name, default=False):
@@ -131,10 +140,13 @@ PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Named URLs (resolved with reverse() by Django 5.2, so these are valid).
 LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "accounts:redirect"
 LOGOUT_REDIRECT_URL = "website:home"
 
+# Secure cookies require HTTPS. They are turned on only when DEBUG is off.
+# The live preview runs over http://localhost while DEBUG is on, so these stay off there.
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG

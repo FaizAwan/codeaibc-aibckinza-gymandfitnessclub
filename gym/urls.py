@@ -9,8 +9,11 @@ app_name = "gym"
 
 @owner_required
 def dashboard(request):
-    # Owner dashboard JSON; the full screen is built in the next iteration.
-    return JsonResponse({"ok": True, "data": {"tenant": request.tenant.name}, "message": ""})
+    # Owner dashboard JSON; the full screen is built in the next stage.
+    tenant = getattr(request, "tenant", None)
+    if tenant is None:
+        return JsonResponse({"ok": False, "data": None, "message": "No gym is linked to this account."}, status=404)
+    return JsonResponse({"ok": True, "data": {"tenant": tenant.name}, "message": ""})
 
 
 @login_required
