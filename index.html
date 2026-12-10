@@ -3,20 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Gym SaaS Preview</title>
-  <style>
-    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
-    #preview { width: 100%; height: 100vh; }
-  </style>
+  <meta name="description" content="Live preview of the Django multi-tenant gym management app running in your browser.">
+  <title>Django Preview | CodeAIBC Studio</title>
+  <link rel="stylesheet" href="preview/styles.css">
 </head>
 <body>
-  <div id="preview">Loading preview...</div>
-  <script type="module">
-    import { runDjangoPreview } from "./preview/runner.js";
+  <main class="preview-shell">
+    <header class="preview-header">
+      <h1>Live Django preview</h1>
+      <p class="preview-subtitle">Runs the project in your browser with Pyodide.</p>
+    </header>
 
-    // Read the project files the studio provides; here we load them from a simple JSON map.
-    const projectFiles = window.PROJECT_FILES || {};
-    runDjangoPreview(projectFiles, document.getElementById("preview"));
-  </script>
+    <section id="preview-status" class="preview-status" role="status" aria-live="polite" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="preview-status-text">Starting…</p>
+      <progress id="preview-progress" max="100" value="0" aria-label="Setup progress"></progress>
+    </section>
+
+    <section id="preview-error" class="preview-error" role="alert" hidden>
+      <h2>The preview could not start</h2>
+      <p id="preview-error-message">Something went wrong while installing Django.</p>
+      <p id="preview-error-step" class="preview-error-step"></p>
+      <button type="button" id="preview-retry" class="btn btn-primary">Retry</button>
+      <details class="preview-details">
+        <summary>Technical details</summary>
+        <pre id="preview-error-details"></pre>
+      </details>
+    </section>
+
+    <div id="preview" class="preview-frame-wrap" hidden></div>
+  </main>
+
+  <script type="module" src="preview/runner.js"></script>
 </body>
 </html>
