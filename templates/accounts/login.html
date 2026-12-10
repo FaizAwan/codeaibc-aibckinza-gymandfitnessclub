@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Log in</h1>
+<form method="post" novalidate class="card">
+  {% csrf_token %}
+  {% if form.non_field_errors %}
+    <p class="error" role="alert">{{ form.non_field_errors.0 }}</p>
+  {% endif %}
+  {% for field in form %}
+    <div class="field">
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+      {{ field }}
+      {% if field.errors %}<p class="error" id="{{ field.id_for_label }}-error">{{ field.errors.0 }}</p>{% endif %}
+    </div>
+  {% endfor %}
+  <button class="btn" type="submit">Log in</button>
+</form>
+{% endblock %}

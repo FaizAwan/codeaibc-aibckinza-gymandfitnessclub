@@ -91,7 +91,6 @@ def _database_from_url(url):
         "PASSWORD": unquote(parsed.password or ""),
         "HOST": parsed.hostname or "localhost",
         "PORT": str(parsed.port or 5432),
-        "OPTIONS": {"charset": "utf8mb4"} if False else {},
     }
 
 
@@ -123,10 +122,12 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_DIRS = [BASE_DIR / "static"]
+STATICFILES_DIRS = [BASE_DIR / "static"] if (BASE_DIR / "static").exists() else []
 
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# Receipts are stored outside MEDIA_ROOT so they are never served as static files.
+PRIVATE_MEDIA_ROOT = BASE_DIR / "private_media"
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -140,6 +141,32 @@ SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 X_FRAME_OPTIONS = "DENY"
 
-# Payment gateway settings (sandbox by default, read from environment)
-PAYMENT_GATEWAY_MODE = os.environ.get("PAYMENT_GATEWAY_MODE", "sandbox")
+# Cache is used for login lockout and contact rate limiting.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "gym-saas",
+    }
+}
+
+# Login protection
+LOGIN_MAX_ATTEMPTS = int(os.environ.get("LOGIN_MAX_ATTEMPTS", "5"))
+LOGIN_LOCKOUT_SECONDS = int(os.environ.get("LOGIN_LOCKOUT_SECONDS", str(15 * 60)))
+
+# Contact form: messages allowed per IP per hour
+CONTACT_RATE_LIMIT = int(os.environ.get("CONTACT_RATE_LIMIT", "5"))
+
+# Subscription price in PKR per month
+SUBSCRIPTION_PRICE_PKR = int(os.environ.get("SUBSCRIPTION_PRICE_PKR", "6000"))
+
+# Payment gateway settings. Sandbox mode completes payments without
+# contacting any provider, so the flow can be tested with no credentials.
+PAYMENT_MODE = os.environ.get("PAYMENT_MODE", os.environ.get("PAYMENT_GATEWAY_MODE", "sandbox"))
 PAYMENT_RECEIPT_MAX_MB = int(os.environ.get("PAYMENT_RECEIPT_MAX_MB", "5"))
+MAX_UPLOAD_SIZE = PAYMENT_RECEIPT_MAX_MB * 1024 * 1024
+ALLOWED_RECEIPT_TYPES = ("application/pdf", "image/jpeg", "image/png")
+
+# Live gateway secrets: read from the environment only, never hard-coded.
+JAZZCASH_INTEGRITY_SALT = os.environ.get("JAZZCASH_INTEGRITY_SALT", "")
+EASYPAISA_HASH_KEY = os.environ.get("EASYPAISA_HASH_KEY", "")
+CARD_GATEWAY_SECRET = os.environ.get("CARD_GATEWAY_SECRET", "")

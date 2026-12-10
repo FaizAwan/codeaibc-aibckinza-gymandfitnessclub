@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Pricing</h1>
+<section class="card">
+  <h2>Gym plan</h2>
+  <p>PKR {{ price }} per month, unlimited members.</p>
+  <a class="btn" href="{% url 'website:contact' %}">Start with a demo</a>
+</section>
+{% endblock %}

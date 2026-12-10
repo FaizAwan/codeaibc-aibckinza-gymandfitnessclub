@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Billing</h1>
+{% if tenant %}
+  <section class="card" aria-labelledby="plan-heading">
+    <h2 id="plan-heading">Your subscription</h2>
+    <p>Status: <strong>{{ tenant.get_subscription_status_display }}</strong></p>
+    {% if tenant.subscription_expires_on %}<p>Expires on: {{ tenant.subscription_expires_on }}</p>{% endif %}
+    <p>Monthly price: PKR {{ price }}</p>
+    {% if subscription_expiring %}<p class="error" role="status">Your subscription expires soon. Renew to avoid interruption.</p>{% endif %}
+    {% if subscription_blocked %}<p class="error" role="alert">Your subscription is not active. Renew to continue.</p>{% endif %}
+  </section>
+
+  <section class="card" aria-labelledby="pay-heading">
+    <h2 id="pay-heading">Pay online</h2>
+    <form method="post" action="{% url 'tenants:pay' %}">
+      {% csrf_token %}
+      <div class="field">
+        <label for="method">Payment method</label>
+        <select id="method" name="method" required>
+          <option value="jazzcash">JazzCash</option>
+          <option value="easypaisa">EasyPaisa</option>
+          <option value="card">Card</option>
+        </select>
+      </div>
+      <button class="btn" type="submit">Pay PKR {{ price }}</button>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="transfer-heading">
+    <h2 id="transfer-heading">Bank transfer</h2>
+    <form method="post" action="{% url 'tenants:transfer' %}" enctype="multipart/form-data" novalidate>
+      {% csrf_token %}
+      <div class="field">
+        <label for="reference">Transaction reference</label>
+        <input id="reference" name="reference" maxlength="100" required>
+        {% if errors.reference %}<p class="error">{{ errors.reference }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="amount">Amount (PKR)</label>
+        <input id="amount" name="amount" inputmode="decimal" required>
+        {% if errors.amount %}<p class="error">{{ errors.amount }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="paid_on">Transfer date</label>
+        <input id="paid_on" name="paid_on" type="date" required>
+        {% if errors.paid_on %}<p class="error">{{ errors.paid_on }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="receipt">Receipt (PDF, JPG or PNG, optional)</label>
+        <input id="receipt" name="receipt" type="file" accept="application/pdf,image/jpeg,image/png">
+        {% if errors.receipt %}<p class="error">{{ errors.receipt }}</p>{% endif %}
+      </div>
+      <button class="btn" type="submit">Submit transfer</button>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="history-heading">
+    <h2 id="history-heading">Payment history</h2>
+    {% if payments %}
+      <table>
+        <caption>Last 20 subscription payments</caption>
+        <thead><tr><th scope="col">Date</th><th scope="col">Method</th><th scope="col">Reference</th><th scope="col">Amount</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+        {% for p in payments %}
+          <tr>
+            <td>{{ p.created_at|date:"Y-m-d" }}</td>
+            <td>{{ p.get_method_display }}</td>
+            <td>{{ p.reference }}</td>
+            <td>PKR {{ p.amount }}</td>
+            <td>{{ p.get_status_display }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>No payments yet.</p>
+    {% endif %}
+  </section>
+{% else %}
+  <p>No gym is linked to this account.</p>
+{% endif %}
+{% endblock %}

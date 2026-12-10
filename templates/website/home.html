@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Gym management software for Pakistan</h1>
+<p>Manage members, fees, attendance and workout plans in one place. PKR {{ price|default:"6000" }} per month.</p>
+<p><a class="btn" href="{% url 'website:contact' %}">Request a demo</a></p>
+<section class="card" aria-labelledby="features-heading">
+  <h2 id="features-heading">What you get</h2>
+  <ul>
+    <li>Members, plans and expiry reminders</li>
+    <li>Fee collection and invoices</li>
+    <li>Attendance and QR check-in</li>
+    <li>Trainers, schedules and workout plans</li>
+  </ul>
+</section>
+{% endblock %}

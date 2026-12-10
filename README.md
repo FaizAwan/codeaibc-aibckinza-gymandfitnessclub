@@ -4,7 +4,7 @@ A multi-tenant gym management system built with Django.
 
 ## Requirements
 
-- Python 3.13 (see `.python-version`)
+- Python 3.12 or 3.13
 - Dependencies from `requirements.txt`
 
 ## Setup
@@ -17,22 +17,24 @@ python manage.py migrate
 python manage.py runserver
 ```
 
+Visit http://127.0.0.1:8000/ for the public site and http://127.0.0.1:8000/accounts/login/ to log in.
+
 ## Database
 
-The project chooses its database from the `DATABASE_URL` environment variable:
+- **Not set (default):** SQLite file `db.sqlite3`. No server or extra driver needed.
+- **Set `DATABASE_URL`** to a PostgreSQL URL, for example `postgres://gym_user:password@localhost:5432/gym_saas`. This requires `psycopg` from `requirements.txt`.
 
-- **Not set (default):** a local SQLite file, `db.sqlite3`. No database server or extra driver is needed, so `manage.py` starts straight away.
-- **Set to a PostgreSQL URL:** for example `DATABASE_URL=postgres://gym_user:password@localhost:5432/gym_saas`. This requires the `psycopg` driver from `requirements.txt`.
-
-Copy `.env.example` to `.env` and adjust the values. Load the variables with your shell or a tool such as `python-dotenv`.
+Copy `.env.example` to `.env` and adjust the values. Load them with your shell or `python-dotenv`.
 
 ### Troubleshooting: "Error loading psycopg2 or psycopg module"
 
-This error means `DATABASE_URL` points to PostgreSQL but the driver is missing or does not match your Python version.
-
-1. Confirm the virtual environment is active and run `pip install -r requirements.txt`.
+1. Activate the virtual environment and run `pip install -r requirements.txt`.
 2. Check the driver: `python -c "import psycopg; print(psycopg.__version__)"`.
 3. If you do not need PostgreSQL yet, clear `DATABASE_URL` to use SQLite.
+
+## Payments
+
+`PAYMENT_MODE=sandbox` (the default) completes subscription payments immediately with no provider call, so the billing flow can be tested without credentials. Set `PAYMENT_MODE=live` only after adding the gateway secrets to `.env`.
 
 ## Common commands
 

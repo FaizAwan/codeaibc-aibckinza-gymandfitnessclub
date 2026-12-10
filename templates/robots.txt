@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /app/
+Disallow: /billing/
+Disallow: /accounts/
+Disallow: /platform/
+Disallow: /admin/
+Sitemap: /sitemap.xml
