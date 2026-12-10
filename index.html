@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Gym SaaS Preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+    #preview { width: 100%; height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="preview">Loading preview...</div>
+  <script type="module">
+    import { runDjangoPreview } from "./preview/runner.js";
+
+    // Read the project files the studio provides; here we load them from a simple JSON map.
+    const projectFiles = window.PROJECT_FILES || {};
+    runDjangoPreview(projectFiles, document.getElementById("preview"));
+  </script>
+</body>
+</html>
