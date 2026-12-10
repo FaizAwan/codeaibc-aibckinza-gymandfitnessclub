@@ -1,168 +1,140 @@
-/* Preview UI: loading, status and error states.
- * Uses CSS variables with fallbacks so it works without a global theme. */
-
+/* Preview loading, error and status styles. Uses design tokens from :root. */
 :root {
-  --pv-bg: #ffffff;
-  --pv-fg: #1a1d24;
-  --pv-muted: #5b6272;
-  --pv-border: #d9dde6;
-  --pv-accent: #2d5bff;
-  --pv-accent-hover: #1f47d6;
-  --pv-danger: #b42318;
-  --pv-danger-bg: #fef3f2;
-  --pv-radius: 10px;
-  --pv-focus: 0 0 0 3px rgba(45, 91, 255, 0.35);
+  --preview-bg: #ffffff;
+  --preview-fg: #1b1f24;
+  --preview-muted: #5a6470;
+  --preview-accent: #1d4ed8;
+  --preview-accent-hover: #1e40af;
+  --preview-danger: #b42318;
+  --preview-success: #067647;
+  --preview-focus: #2563eb;
+  --preview-radius: 10px;
+  --preview-gap: clamp(0.75rem, 2vw, 1.25rem);
 }
 
-*,
-*::before,
-*::after {
+#preview {
+  min-height: clamp(12rem, 40vh, 40rem);
+  padding: clamp(0.75rem, 2vw, 1.5rem);
+  background: var(--preview-bg);
+  color: var(--preview-fg);
   box-sizing: border-box;
-}
-
-html,
-body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  background: var(--pv-bg);
-  color: var(--pv-fg);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  overflow-x: hidden;
-}
-
-#status {
-  font-size: clamp(0.9rem, 0.85rem + 0.2vw, 1rem);
-  color: var(--pv-muted);
-  line-height: 1.5;
-}
-
-/* Non-blocking progress indicator */
-#progress {
-  width: 100%;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--pv-border);
-  overflow: hidden;
-  margin-top: 0.5rem;
-}
-
-#progress[hidden] {
-  display: none;
-}
-
-#progress::after {
-  content: "";
-  display: block;
-  width: 35%;
-  height: 100%;
-  background: var(--pv-accent);
-  border-radius: inherit;
-  animation: pv-indeterminate 1.2s ease-in-out infinite;
-}
-
-@keyframes pv-indeterminate {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(300%); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #progress::after { animation: none; width: 100%; opacity: 0.6; }
-}
-
-/* Error panel */
-#error {
-  margin: clamp(0.75rem, 2vw, 1.5rem);
-  padding: clamp(1rem, 2.5vw, 1.5rem);
-  border: 1px solid #f9c4bf;
-  background: var(--pv-danger-bg);
-  border-radius: var(--pv-radius);
-  max-width: 48rem;
-}
-
-#error[hidden] {
-  display: none;
-}
-
-#errorStep {
-  font-weight: 600;
-  color: var(--pv-danger);
-  margin: 0 0 0.25rem;
-  font-size: clamp(0.95rem, 0.9rem + 0.2vw, 1.05rem);
-}
-
-#errorMessage {
-  margin: 0 0 0.75rem;
-  overflow-wrap: anywhere;
-  font-size: clamp(0.9rem, 0.85rem + 0.2vw, 1rem);
-}
-
-#errorDetails {
-  margin: 0 0 1rem;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.8rem;
-  color: var(--pv-muted);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 10rem;
   overflow: auto;
 }
 
-/* Retry button: hover, focus, active, disabled and loading states */
-#retry {
-  appearance: none;
-  border: 0;
-  border-radius: 8px;
-  background: var(--pv-accent);
-  color: #ffffff;
-  font: inherit;
+#status {
+  font-size: clamp(0.9rem, 1.2vw, 1rem);
+  color: var(--preview-muted);
+  margin: 0 0 var(--preview-gap);
+}
+
+#status.is-ready {
+  color: var(--preview-success);
   font-weight: 600;
-  padding: 0.6rem 1.1rem;
+}
+
+#progress {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--preview-accent), var(--preview-accent));
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: preview-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes preview-sweep {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+#error {
+  border: 1px solid var(--preview-danger);
+  border-radius: var(--preview-radius);
+  padding: clamp(0.75rem, 2vw, 1rem);
+  margin-bottom: var(--preview-gap);
+  color: var(--preview-danger);
+  background: #fef3f2;
+}
+
+#error .error-step {
+  display: block;
+  font-weight: 600;
+  font-size: clamp(0.9rem, 1.2vw, 1rem);
+}
+
+#error .error-message {
+  margin: 0.35rem 0 0;
+  font-size: clamp(0.875rem, 1.1vw, 0.95rem);
+  overflow-wrap: anywhere;
+}
+
+#retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   min-height: 44px;
-  min-width: 44px;
+  padding: clamp(0.5rem, 1.5vw, 0.65rem) clamp(0.9rem, 2.5vw, 1.25rem);
+  border: 0;
+  border-radius: var(--preview-radius);
+  background: var(--preview-accent);
+  color: #ffffff;
+  font-size: clamp(0.9rem, 1.2vw, 1rem);
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
+  transition: background-color 150ms ease, transform 100ms ease, box-shadow 150ms ease;
 }
 
-#retry:hover {
-  background: var(--pv-accent-hover);
+#retry:hover:not(:disabled) {
+  background: var(--preview-accent-hover);
 }
 
-#retry:focus-visible {
-  outline: none;
-  box-shadow: var(--pv-focus);
-}
-
-#retry:active {
+#retry:active:not(:disabled) {
   transform: translateY(1px);
 }
 
-#retry:disabled {
-  background: #9aa3b5;
+#retry:focus-visible {
+  outline: 3px solid var(--preview-focus);
+  outline-offset: 2px;
+}
+
+#retry:disabled,
+#retry[aria-busy="true"] {
+  opacity: 0.7;
   cursor: progress;
-  box-shadow: none;
-  transform: none;
 }
 
-/* Preview frame sizing */
-#preview {
-  width: 100%;
-  min-height: 60vh;
-  border: 0;
-  display: block;
+#retry[aria-busy="true"]::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: preview-spin 0.8s linear infinite;
 }
 
-#preview[hidden] {
-  display: none;
+@keyframes preview-spin {
+  to { transform: rotate(360deg); }
 }
 
-/* Small screens */
+/* Small phones: content stays inside the viewport without fixed widths. */
 @media (max-width: 480px) {
-  #error {
-    margin: 0.75rem;
-    padding: 1rem;
-  }
   #retry {
     width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Tablets and short landscape viewports: keep the preview from overflowing. */
+@media (min-width: 481px) and (max-height: 600px) {
+  #preview {
+    min-height: 10rem;
+    max-height: 70vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #progress,
+  #retry[aria-busy="true"]::before {
+    animation: none;
   }
 }

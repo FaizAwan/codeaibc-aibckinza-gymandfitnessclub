@@ -1,40 +1,33 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Live preview of the Django multi-tenant gym management app running in your browser.">
-  <title>Django Preview | CodeAIBC Studio</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preview | CodeAIBC Studio</title>
+  <meta name="description" content="Live Django preview running in your browser.">
   <link rel="stylesheet" href="preview/styles.css">
 </head>
 <body>
-  <main class="preview-shell">
-    <header class="preview-header">
-      <h1>Live Django preview</h1>
-      <p class="preview-subtitle">Runs the project in your browser with Pyodide.</p>
-    </header>
+  <main>
+    <h1>Live Django preview</h1>
 
-    <section id="preview-status" class="preview-status" role="status" aria-live="polite" hidden>
-      <div class="spinner" aria-hidden="true"></div>
-      <p id="preview-status-text">Starting…</p>
-      <progress id="preview-progress" max="100" value="0" aria-label="Setup progress"></progress>
+    <p id="status" aria-live="polite">Preparing preview…</p>
+
+    <div id="progress" class="progress" role="progressbar" aria-label="Preview loading" hidden></div>
+
+    <section id="error" role="alert" hidden>
+      <span class="error-step"></span>
+      <p class="error-message"></p>
+      <button type="button" id="retry">Retry</button>
     </section>
 
-    <section id="preview-error" class="preview-error" role="alert" hidden>
-      <h2>The preview could not start</h2>
-      <p id="preview-error-message">Something went wrong while installing Django.</p>
-      <p id="preview-error-step" class="preview-error-step"></p>
-      <button type="button" id="preview-retry" class="btn btn-primary">Retry</button>
-      <details class="preview-details">
-        <summary>Technical details</summary>
-        <pre id="preview-error-details"></pre>
-      </details>
-    </section>
-
-    <div id="preview" class="preview-frame-wrap" hidden></div>
+    <section id="preview" aria-label="Preview output"></section>
   </main>
 
-  <script type="module" src="preview/runner.js"></script>
-</body>
+  <script src="preview/runner.js"></script>
+  <script>
+    // The preview area starts the bootstrap when it becomes visible.
+    window.codeAibcPreview.init();
+  </script>
 </body>
 </html>
